@@ -1,0 +1,20 @@
+{
+  "name": "consent-ledger-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Access gateway: encrypts data, stores it on IPFS, releases it only while on-chain consent is valid",
+  "scripts": {
+    "start": "node src/server.js",
+    "e2e": "node scripts/e2e.mjs"
+  },
+  "dependencies": {
+    "@helia/unixfs": "^8.0.9",
+    "blockstore-fs": "^4.0.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "ethers": "^6.13.0",
+    "express": "^4.19.2",
+    "multiformats": "^14.0.5"
+  }
+}

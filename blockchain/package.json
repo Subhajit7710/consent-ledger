@@ -1,0 +1,21 @@
+{
+  "name": "consent-ledger-blockchain",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ConsentLedger smart contract (Hardhat)",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "gas": "cross-env REPORT_GAS=true hardhat test",
+    "node": "hardhat node",
+    "deploy": "hardhat run scripts/deploy.js --network localhost",
+    "deploy:sepolia": "hardhat run scripts/deploy.js --network sepolia"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@openzeppelin/contracts": "^5.6.1",
+    "cross-env": "^10.1.0",
+    "dotenv": "^18.0.10",
+    "hardhat": "^2.22.0"
+  }
+}

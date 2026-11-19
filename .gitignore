@@ -1,0 +1,21 @@
+node_modules/
+dist/
+
+# Hardhat build output
+blockchain/artifacts/
+blockchain/cache/
+blockchain/typechain-types/
+
+# Written by the deploy script
+deployments/
+
+# Gateway runtime data: encrypted blocks, wrapped keys, the dev master key, logs
+gateway/data/
+
+# Trained model (rebuilt by train.py) and Python caches
+ai-service/model/*.joblib
+__pycache__/
+.pytest_cache/
+
+# Secrets
+.env

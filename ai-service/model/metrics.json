@@ -1,0 +1,55 @@
+{
+  "note": "Synthetic dataset. Test rows use purpose phrasings never seen in training.",
+  "dataset": {
+    "rows": 12320,
+    "train_rows": 8960,
+    "test_rows": 3360,
+    "train_phrasings": 160,
+    "test_phrasings": 60,
+    "purpose_categories": 20,
+    "data_fields": 56,
+    "share_excessive": 0.8187
+  },
+  "overcollection_model": {
+    "algorithm": "TF-IDF (purpose x field cross tokens) + logistic regression",
+    "features": 54952,
+    "test": {
+      "accuracy": 0.897,
+      "precision": 0.9413,
+      "recall": 0.9324,
+      "f1": 0.9368,
+      "macro_f1": 0.8293,
+      "balanced_accuracy": 0.8348,
+      "confusion_matrix": {
+        "tn": 449,
+        "fp": 160,
+        "fn": 186,
+        "tp": 2565
+      }
+    }
+  },
+  "baselines_on_same_test_set": {
+    "flag_every_high_sensitivity_field": {
+      "accuracy": 0.6152,
+      "precision": 0.905,
+      "recall": 0.5921,
+      "f1": 0.7159,
+      "macro_f1": 0.5599,
+      "balanced_accuracy": 0.6557
+    },
+    "flag_every_field": {
+      "accuracy": 0.8187,
+      "precision": 0.8187,
+      "recall": 1.0,
+      "f1": 0.9003,
+      "macro_f1": 0.4502,
+      "balanced_accuracy": 0.5
+    }
+  },
+  "purpose_classifier": {
+    "algorithm": "TF-IDF + logistic regression",
+    "classes": 20,
+    "test_accuracy": 0.5667
+  },
+  "sklearn_version": "1.9.1"
+}
