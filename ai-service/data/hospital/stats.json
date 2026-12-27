@@ -1,0 +1,75 @@
+{
+  "seed": 42,
+  "held_out_combinations": 205,
+  "splits": {
+    "train": {
+      "requests": 6000,
+      "field_decisions": 54521,
+      "decisions": {
+        "necessary": 37590,
+        "optional": 8061,
+        "excessive": 8870
+      },
+      "requests_with_no_excessive_field": 1825,
+      "period_too_long": 1803,
+      "held_out_combination_requests": 0,
+      "renamed_fields": 0,
+      "avg_fields_per_request": 9.09
+    },
+    "val": {
+      "requests": 500,
+      "field_decisions": 4465,
+      "decisions": {
+        "optional": 664,
+        "necessary": 3093,
+        "excessive": 708
+      },
+      "requests_with_no_excessive_field": 159,
+      "period_too_long": 140,
+      "held_out_combination_requests": 0,
+      "renamed_fields": 0,
+      "avg_fields_per_request": 8.93
+    },
+    "test": {
+      "requests": 800,
+      "field_decisions": 7283,
+      "decisions": {
+        "optional": 1048,
+        "necessary": 5045,
+        "excessive": 1190
+      },
+      "requests_with_no_excessive_field": 244,
+      "period_too_long": 252,
+      "held_out_combination_requests": 371,
+      "renamed_fields": 0,
+      "avg_fields_per_request": 9.1
+    },
+    "challenge": {
+      "requests": 500,
+      "field_decisions": 4526,
+      "decisions": {
+        "necessary": 3093,
+        "optional": 691,
+        "excessive": 742
+      },
+      "requests_with_no_excessive_field": 168,
+      "period_too_long": 169,
+      "held_out_combination_requests": 500,
+      "renamed_fields": 794,
+      "avg_fields_per_request": 9.05
+    }
+  },
+  "gold_review": {
+    "requests": 200,
+    "rows": 1809
+  },
+  "taxonomy": {
+    "requester_roles": 14,
+    "purposes": 19,
+    "patient_categories": 5,
+    "conditions_in_training": 24,
+    "conditions_challenge_only": 17,
+    "field_synonyms_challenge_only": 26,
+    "fields": 46
+  }
+}

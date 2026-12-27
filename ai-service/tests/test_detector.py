@@ -1,4 +1,5 @@
 """Run from the ai-service folder:  python -m pytest -q"""
+import json
 import sys
 from pathlib import Path
 
@@ -8,9 +9,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import app
-from detector import Detector
-from features import pair_analyzer, make_pair, stem
-from knowledge_base import field_info, rule_verdict
+from detector import Detector, parse_category
+from features import make_pair, pair_analyzer
+from generate_dataset import OUT, SYSTEM_PROMPT
+from knowledge_base import FIELD_SYNONYMS, FIELDS, Context, detect_condition, label_field
 
 DAY = 86400
 
@@ -20,123 +22,133 @@ def detector():
     return Detector()
 
 
-def verdicts(report):
-    return {f["field"]: f["verdict"] for f in report["fields"]}
+def decisions(report):
+    return {f["field"]: f["decision"] for f in report["fields"]}
 
 
-def test_recruiter_asking_for_medical_records_is_high_risk(detector):
+# ------------------------------------------------------------------ knowledge base
+def test_context_changes_the_decision_for_the_same_field():
+    insurer_appendix = Context("cashless_claim", "adult", "appendicitis")
+    insurer_depression = Context("cashless_claim", "adult", "depression")
+    assert label_field(insurer_appendix, "mental_health_records")[0] == "excessive"
+    assert label_field(insurer_depression, "mental_health_records")[0] == "necessary"
+
+
+def test_patient_category_rules():
+    assert label_field(Context("medicine_dispensing", "minor"), "guardian_details")[0] == "necessary"
+    assert label_field(Context("medicine_dispensing", "minor"), "height_weight")[0] == "necessary"
+    assert label_field(Context("radiology_scan", "pregnant_patient"), "pregnancy_status")[0] == "necessary"
+    assert label_field(Context("fitness_certificate", "pregnant_patient"), "pregnancy_status")[0] == "excessive"
+    assert label_field(Context("health_camp_marketing", "minor"), "phone_number")[0] == "excessive"
+
+
+def test_research_needs_de_identified_data():
+    decision, reason = label_field(Context("retrospective_research", "adult", "diabetes"), "full_name")
+    assert decision == "excessive" and "de-identified" in reason
+
+
+def test_condition_detection():
+    assert detect_condition("Cashless claim for a caesarean delivery") == "childbirth"
+    assert detect_condition("Claim for bipolar disorder") is None  # challenge-only condition
+
+
+# ------------------------------------------------------------------ dataset
+def test_dataset_files_and_format():
+    for split in ("train", "val", "test", "challenge"):
+        assert (OUT / f"sft_{split}.jsonl").exists()
+    first = json.loads((OUT / "sft_test.jsonl").open(encoding="utf-8").readline())
+    system, user, assistant = first["messages"]
+    assert system["content"] == SYSTEM_PROMPT
+    assert "Requester role:" in user["content"] and "Patient category:" in user["content"]
+    answer = json.loads(assistant["content"])
+    assert {"fields", "not_required", "minimum_necessary", "optional", "period"} <= set(answer)
+    for f in answer["fields"]:
+        assert f["decision"] in ("necessary", "optional", "excessive") and f["reason"]
+
+
+def test_challenge_split_uses_unseen_names():
+    rows = [json.loads(line) for line in (OUT / "requests_challenge.jsonl").open(encoding="utf-8")]
+    renamed = [w for r in rows for w, c in r["canonical_fields"].items() if w != c]
+    assert renamed and all(w in FIELD_SYNONYMS for w in renamed)
+    train_fields = {f for line in (OUT / "requests_train.jsonl").open(encoding="utf-8")
+                    for f in json.loads(line)["requested_fields"]}
+    assert train_fields <= set(FIELDS)
+
+
+# ------------------------------------------------------------------ detector
+def test_insurer_asking_for_hiv_and_mental_health_is_flagged(detector):
     report = detector.analyze(
-        "Job screening for a software developer role",
-        ["full_name", "resume", "marksheet", "medical_records"],
-        "job_screening",
-        30 * DAY,
-    )
-    v = verdicts(report)
-    assert v["medical_records"] == "excessive"
-    assert v["resume"] == v["marksheet"] == v["full_name"] == "necessary"
+        "Cashless claim for hospitalisation due to appendicitis",
+        ["full_name", "insurance_policy_details", "current_diagnosis", "discharge_summary",
+         "hiv_status", "mental_health_records"],
+        "cashless_claim|adult", duration_seconds=30 * DAY)
+    assert set(report["not_required_fields"]) == {"hiv_status", "mental_health_records"}
+    assert {"full_name", "insurance_policy_details", "current_diagnosis", "discharge_summary"} <= set(
+        report["minimum_necessary_fields"])
     assert report["risk_level"] == "high"
-    assert report["excessive_fields"] == ["medical_records"]
-    assert "medical_records" not in report["suggested_fields"]
+    assert report["purpose"]["requester_role"] == "insurer_tpa"
+    assert "You can still share them" in report["summary"]
 
 
 def test_minimal_request_is_low_risk(detector):
-    report = detector.analyze("Delivering the product you ordered", ["full_name", "delivery_address", "phone_number"], "ecommerce_delivery", 7 * DAY)
-    assert report["risk_level"] == "low"
-    assert report["excessive_fields"] == []
-    assert report["duration"]["excessive"] is False
+    report = detector.analyze("SMS reminders for upcoming appointments", ["full_name", "phone_number"],
+                              "appointment_reminders|adult", duration_seconds=30 * DAY)
+    assert report["not_required_fields"] == [] and report["risk_level"] == "low"
 
 
-def test_free_text_purpose_without_category_uses_the_models(detector):
-    report = detector.analyze("Send you our monthly newsletter", ["email", "aadhaar_number", "precise_location"])
-    assert report["purpose"]["declared_category"] is None
-    assert report["purpose"]["category_used"] == "marketing_newsletter"
-    v = verdicts(report)
-    assert v["email"] == "necessary"
-    assert v["aadhaar_number"] == "excessive"
-    assert v["precise_location"] == "excessive"
+def test_patient_category_travels_in_the_category_string(detector):
+    assert parse_category("medicine_dispensing|minor") == ("medicine_dispensing", "minor")
+    report = detector.analyze("Hospital pharmacy filling the prescription for pneumonia",
+                              ["full_name", "prescriptions", "guardian_details", "hiv_status"],
+                              "medicine_dispensing|minor")
+    d = decisions(report)
+    assert d["guardian_details"] == "necessary" and d["hiv_status"] == "excessive"
+    assert any("minor" in w for w in report["warnings"])
 
 
-def test_unrecognised_field_is_scored_by_the_model(detector):
-    report = detector.analyze("Send you our monthly newsletter", ["email", "Bank Passbook"])
-    field = next(f for f in report["fields"] if f["field"] == "bank_passbook")
-    assert field["recognised"] is False
-    assert field["rule"] is None
-    assert field["group"] == "financial"
-    assert field["verdict"] == "excessive"
+def test_marketing_to_a_minor_is_not_required(detector):
+    report = detector.analyze("Inviting patients to a free health camp on diabetes", ["phone_number"],
+                              "health_camp_marketing|minor")
+    assert report["not_required_fields"] == ["phone_number"]
 
 
-def test_long_access_period_is_flagged_and_raises_the_score(detector):
-    fields = ["full_name", "delivery_address", "phone_number"]
-    short = detector.analyze("Delivering your order", fields, "ecommerce_delivery", 7 * DAY)
-    long = detector.analyze("Delivering your order", fields, "ecommerce_delivery", 365 * DAY)
-    assert long["duration"]["excessive"] is True
-    assert long["duration"]["typical_max_days"] == 30
-    assert long["risk_score"] > short["risk_score"]
+def test_long_period_is_flagged(detector):
+    fields = ["full_name", "phone_number"]
+    short = detector.analyze("Appointment reminders", fields, "appointment_reminders", duration_seconds=30 * DAY)
+    long = detector.analyze("Appointment reminders", fields, "appointment_reminders", duration_seconds=900 * DAY)
+    assert long["duration"]["excessive"] and long["risk_score"] > short["risk_score"]
 
 
-def test_description_contradicting_declared_category_is_flagged(detector):
-    report = detector.analyze("Sending promotional offers by email", ["email", "full_name"], "loan_application", 3600)
-    assert report["purpose"]["mismatch"] is True
-    assert report["risk_level"] != "low"
-    assert any("reads more like" in w for w in report["warnings"])
+def test_unknown_field_names_are_still_scored(detector):
+    report = detector.analyze("Cashless claim for appendicitis", ["full_name", "salary_slip"], "cashless_claim")
+    f = next(x for x in report["fields"] if x["field"] == "salary_slip")
+    assert f["recognised"] is False and f["reason"].startswith("Unrecognised")
 
 
-def test_every_field_gets_an_explanation(detector):
-    report = detector.analyze("Assessing a personal loan application", ["pan_number", "contacts_list"], "loan_application", 30 * DAY)
-    for field in report["fields"]:
-        assert field["reason"]
-        assert 0 <= field["model_probability_excessive"] <= 1
-        assert field["signals"], "expected at least one influencing feature"
-
-
-def test_report_is_deterministic(detector):
-    args = ("Assessing a personal loan application", ["pan_number", "contacts_list"], "loan_application", 30 * DAY)
-    assert detector.analyze(*args) == detector.analyze(*args)
-
-
-def test_duplicate_and_messy_field_names_are_normalised(detector):
-    report = detector.analyze("KYC for a bank account", ["PAN Number", "pan_number", " pan-number "], "kyc_verification")
-    assert [f["field"] for f in report["fields"]] == ["pan_number"]
-
-
-def test_rules_and_taxonomy():
-    assert rule_verdict("job_screening", "resume") == "necessary"
-    assert rule_verdict("job_screening", "photo") == "optional"
-    assert rule_verdict("job_screening", "medical_records") == "not_needed"
-    assert rule_verdict("no_such_category", "resume") is None
-    assert rule_verdict("job_screening", "made_up_field") is None
-    assert field_info("medical_records")["sensitivity"] == 3
-
-
-def test_features_include_cross_tokens():
-    tokens = pair_analyzer(make_pair("Assessing a loan", "bank_statement"))
-    assert "p=loan|F=bank_statement" in tokens
-    assert "p=loan|G=financial" in tokens
-    assert stem("verification") == stem("verifying") == stem("verified")
+def test_features_include_context_crosses():
+    tokens = pair_analyzer(make_pair("insurer_tpa", "minor", "claim for HIV treatment", "hiv_status"))
+    assert "R=insurer_tpa|F=hiv_status" in tokens
+    assert "C=minor|F=hiv_status" in tokens
+    assert "RC=insurer_tpa&minor|F=hiv_status" in tokens
+    assert "p=hiv|F=hiv_status" in tokens
 
 
 def test_api_endpoints():
     client = TestClient(app)
     assert client.get("/health").json()["status"] == "ok"
-
     catalog = client.get("/catalog").json()
-    assert any(f["field"] == "marksheet" for f in catalog["fields"])
-    assert any(p["category"] == "job_screening" for p in catalog["purposes"])
-
-    response = client.post(
-        "/analyze",
-        json={
-            "purpose": "Job screening",
-            "purpose_category": "job_screening",
-            "data_fields": ["resume", "medical_records"],
-            "duration_seconds": 30 * DAY,
-        },
-    )
-    assert response.status_code == 200
-    assert response.json()["excessive_fields"] == ["medical_records"]
-
+    hospital_purposes = [p for p in catalog["purposes"] if p["sector"] == "hospital"]
+    assert len(hospital_purposes) == 19 and len(catalog["patient_categories"]) == 5
+    assert {s["sector"] for s in catalog["sectors"]} == {"hospital", "general"}
+    r = client.post("/analyze", json={
+        "purpose": "Cashless claim for appendicitis", "purpose_category": "cashless_claim",
+        "patient_category": "senior_citizen", "data_fields": ["full_name", "hiv_status"],
+        "duration_seconds": 30 * DAY})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["not_required_fields"] == ["hiv_status"]
+    assert body["purpose"]["patient_category"] == "senior_citizen"
     assert client.post("/analyze", json={"purpose": "", "data_fields": ["email"]}).status_code == 422
-    assert client.post("/analyze", json={"purpose": "x", "data_fields": []}).status_code == 422
-
     metrics = client.get("/metrics").json()
-    assert 0 < metrics["overcollection_model"]["test"]["f1"] <= 1
+    assert "challenge" in metrics["hospital"]["tfidf_logreg"]
+    assert 0 < metrics["general"]["overcollection_model"]["test"]["f1"] <= 1

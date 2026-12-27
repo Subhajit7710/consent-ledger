@@ -1,0 +1,48 @@
+{
+  "model": "Qwen/Qwen3-1.7B",
+  "adapter": "/kaggle/working/consent-llm-training/outputs/Qwen3-1.7B/adapter-best",
+  "four_bit": false,
+  "limit": null,
+  "splits": {
+    "challenge": {
+      "requests": 500,
+      "fields": 4526,
+      "accuracy": 0.9445,
+      "macro_f1": 0.9241,
+      "excessive_recall": 0.973,
+      "excessive_precision": 0.8903,
+      "per_class": {
+        "necessary": {
+          "precision": 0.9935,
+          "recall": 0.9386,
+          "f1": 0.9653,
+          "support": 3093
+        },
+        "optional": {
+          "precision": 0.8217,
+          "recall": 0.9407,
+          "f1": 0.8772,
+          "support": 691
+        },
+        "excessive": {
+          "precision": 0.8903,
+          "recall": 0.973,
+          "f1": 0.9298,
+          "support": 742
+        }
+      },
+      "valid_json_rate": 1.0,
+      "fields_missing": 2,
+      "not_required_list_exact_match": 0.804,
+      "period_too_long_accuracy": 1.0,
+      "seconds_per_request": 6.18
+    }
+  },
+  "baseline_tfidf_full_split": {
+    "challenge": {
+      "accuracy": 0.9112,
+      "macro_f1": 0.884,
+      "excessive_recall": 0.9542
+    }
+  }
+}

@@ -33,7 +33,7 @@ function Register({ contract, onDone }) {
         <input
           type="text"
           aria-label="Organisation name"
-          placeholder="e.g. TalentBridge Recruiters"
+          placeholder="e.g. CarePlus Health Insurance TPA"
           value={name}
           onChange={(e) => setName(e.target.value)}
           required
@@ -53,6 +53,10 @@ function RequestForm({ catalog, wallet, contract, onDone }) {
   const [purpose, setPurpose] = useState("");
   const [fields, setFields] = useState([]);
   const [custom, setCustom] = useState("");
+  const [patientCat, setPatientCat] = useState("adult");
+  const [sector, setSector] = useState("hospital");
+  const hospital = sector === "hospital";
+  const person = hospital ? "patient" : "user";
   const [amount, setAmount] = useState(30);
   const [unit, setUnit] = useState("days");
   const [preview, setPreview] = useState(null);
@@ -61,9 +65,12 @@ function RequestForm({ catalog, wallet, contract, onDone }) {
 
   const groups = useMemo(() => {
     const out = {};
-    for (const f of catalog?.fields || []) (out[f.group_label] ||= []).push(f);
+    for (const f of catalog?.fields || []) {
+      if (!f.sectors || f.sectors.includes(sector)) (out[f.group_label] ||= []).push(f);
+    }
     return Object.entries(out);
-  }, [catalog]);
+  }, [catalog, sector]);
+  const purposes = (catalog?.purposes || []).filter((p) => !p.sector || p.sector === sector);
   const known = useMemo(() => new Set((catalog?.fields || []).map((f) => f.field)), [catalog]);
   const customFields = fields.filter((f) => !known.has(f));
 
@@ -82,10 +89,13 @@ function RequestForm({ catalog, wallet, contract, onDone }) {
   };
 
   const seconds = Math.round(Number(amount) * UNITS[unit]);
-  const request = { purposeCategory: category || null, purpose: purpose.trim(), dataFields: fields, durationSeconds: seconds };
+  // Hospital requests: until the contract stores it separately, the patient category travels as
+  // "<purpose>|<patient category>". Other organisations: the purpose key on its own.
+  const fullCategory = hospital ? `${category || "other"}|${patientCat}` : category || "other";
+  const request = { sector, purposeCategory: fullCategory, purpose: purpose.trim(), dataFields: fields, durationSeconds: seconds };
 
   function validate() {
-    if (!ethers.isAddress(principal)) return "Enter the user's wallet address (0x…).";
+    if (!ethers.isAddress(principal)) return `Enter the ${person}'s wallet address (0x…).`;
     if (!purpose.trim()) return "Describe the purpose in plain language.";
     if (fields.length === 0) return "Select at least one data item.";
     if (fields.length > 32) return "A request can list at most 32 data items.";
@@ -114,7 +124,7 @@ function RequestForm({ catalog, wallet, contract, onDone }) {
     setError("");
     setBusy("Sending request…");
     try {
-      await (await contract.requestConsent(principal, category || "other", purpose.trim(), fields, seconds)).wait();
+      await (await contract.requestConsent(principal, fullCategory, purpose.trim(), fields, seconds)).wait();
       setFields([]);
       setPurpose("");
       setPreview(null);
@@ -128,10 +138,10 @@ function RequestForm({ catalog, wallet, contract, onDone }) {
 
   return (
     <form className="panel" onSubmit={send}>
-      <h2>Request data from a user</h2>
+      <h2>Request data from a {person}</h2>
 
       <div className="form-grid">
-        <label htmlFor="req-principal">User's wallet address</label>
+        <label htmlFor="req-principal">{hospital ? "Patient" : "User"}'s wallet address</label>
         <div className="row">
           <input
             id="req-principal"
@@ -148,6 +158,24 @@ function RequestForm({ catalog, wallet, contract, onDone }) {
           )}
         </div>
 
+        <label htmlFor="req-sector">Organisation type</label>
+        <select
+          id="req-sector"
+          value={sector}
+          onChange={(e) => {
+            setSector(e.target.value);
+            setCategory("");
+            setFields([]);
+            setPreview(null);
+          }}
+        >
+          {(catalog?.sectors || [{ sector: "hospital", label: "Hospital" }]).map((s) => (
+            <option key={s.sector} value={s.sector}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+
         <label htmlFor="req-category">Purpose category</label>
         <select
           id="req-category"
@@ -158,19 +186,39 @@ function RequestForm({ catalog, wallet, contract, onDone }) {
           }}
         >
           <option value="">Other / not listed</option>
-          {(catalog?.purposes || []).map((p) => (
+          {purposes.map((p) => (
             <option key={p.category} value={p.category}>
-              {p.label}
+              {p.requester_role_label ? `${p.label} (${p.requester_role_label})` : p.label}
             </option>
           ))}
         </select>
+
+        {hospital && (
+          <>
+            <label htmlFor="req-patient">Patient category</label>
+            <select
+              id="req-patient"
+              value={patientCat}
+              onChange={(e) => {
+                setPatientCat(e.target.value);
+                setPreview(null);
+              }}
+            >
+              {(catalog?.patient_categories || [{ category: "adult", label: "Adult" }]).map((c) => (
+                <option key={c.category} value={c.category}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
 
         <label htmlFor="req-purpose">Purpose, in plain language</label>
         <input
           id="req-purpose"
           type="text"
           maxLength={300}
-          placeholder="e.g. Job screening for a graduate engineer role"
+          placeholder={hospital ? "e.g. Cashless claim for hospitalisation due to appendicitis" : "e.g. Job screening for a software developer role"}
           value={purpose}
           onChange={(e) => {
             setPurpose(e.target.value);

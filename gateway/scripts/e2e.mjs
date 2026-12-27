@@ -3,7 +3,8 @@
 // Needs all three services running (chain + deployed contract, AI service, gateway):
 //     npm run e2e
 //
-// It plays the recruiter / student story from start to finish and checks every claim the
+// It plays a hospital story (an insurer asking a patient for records for a cashless claim)
+// from start to finish and checks every claim the
 // project makes: AI warning, purpose-bound grant, gateway-enforced access, revocation,
 // automatic expiry, key destruction and a verifiable audit trail.
 import assert from "node:assert/strict";
@@ -35,6 +36,9 @@ async function mined(label, txPromise) {
   return receipt;
 }
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+// "<purpose>|<patient category>" until the contract stores the patient category separately
+const CATEGORY = "cashless_claim|adult";
+const PURPOSE = "Cashless claim for hospitalisation due to appendicitis";
 
 // ----------------------------------------------------------------- set-up
 const health = (await api("/health")).body;
@@ -43,10 +47,10 @@ assert.equal(health.ai?.status, "ok", "Gateway cannot reach the AI service on po
 
 const cfg = (await api("/config")).body;
 const provider = new ethers.JsonRpcProvider(cfg.rpcUrl, undefined, { cacheTimeout: -1 });
-const [student, recruiter, otherOrg] = await Promise.all([1, 2, 3].map((i) => provider.getSigner(i)));
+const [patient, insurer, otherOrg] = await Promise.all([1, 2, 3].map((i) => provider.getSigner(i)));
 const ledger = new ethers.Contract(cfg.address, cfg.abi, provider);
-const asStudent = ledger.connect(student);
-const asRecruiter = ledger.connect(recruiter);
+const asPatient = ledger.connect(patient);
+const asInsurer = ledger.connect(insurer);
 
 async function access(signer, consentId, { time = nowSeconds(), contract = cfg.address } = {}) {
   const signature = await signer.signMessage(accessMessage({ consentId, contract, time }));
@@ -63,7 +67,7 @@ async function upload(signer, consentId, data) {
 async function request(fields, duration) {
   await mined(
     "requestConsent",
-    asRecruiter.requestConsent(student.address, "job_screening", "Job screening for a graduate engineer role", fields, duration)
+    asInsurer.requestConsent(patient.address, CATEGORY, PURPOSE, fields, duration)
   );
   return Number(await ledger.consentCount());
 }
@@ -71,101 +75,117 @@ async function request(fields, duration) {
 console.log(`Contract ${cfg.address} on chain ${cfg.chainId}; storage: ${health.storage}\n`);
 
 // ------------------------------------------------- 1. request + AI warning
-console.log("1. Recruiter requests data; AI checks the request");
-if (!(await ledger.organisationName(recruiter.address))) {
-  await mined("registerOrganisation", asRecruiter.registerOrganisation("TalentBridge Recruiters"));
+console.log("1. Insurer requests patient records for a cashless claim; AI checks the request");
+if (!(await ledger.organisationName(insurer.address))) {
+  await mined("registerOrganisation", asInsurer.registerOrganisation("CarePlus Health Insurance TPA"));
 }
-const requested = ["full_name", "resume", "marksheet", "medical_records"];
+const requested = ["full_name", "insurance_policy_details", "current_diagnosis", "discharge_summary", "hiv_status", "mental_health_records"];
 const id = await request(requested, 30 * DAY);
 const analysis = (
   await api("/analyze", {
-    purposeCategory: "job_screening",
-    purpose: "Job screening for a graduate engineer role",
+    purposeCategory: CATEGORY,
+    purpose: PURPOSE,
     dataFields: requested,
     durationSeconds: 30 * DAY,
   })
 ).body;
-check("AI flags medical_records as excessive", analysis.report.excessive_fields.includes("medical_records"));
+check("AI marks HIV status and mental health records as not required",
+  ["hiv_status", "mental_health_records"].every((f) => analysis.report.not_required_fields.includes(f)));
 check("AI rates the request high risk", analysis.report.risk_level === "high", `(score ${analysis.report.risk_score})`);
-check("AI keeps resume and marksheet", ["resume", "marksheet"].every((f) => analysis.report.suggested_fields.includes(f)));
+check("AI keeps the diagnosis and discharge summary",
+  ["current_diagnosis", "discharge_summary"].every((f) => analysis.report.minimum_necessary_fields.includes(f)));
+check("AI reports over-collection for the hospital request",
+  analysis.report.sector === "hospital" && analysis.report.overcollection.detected === true);
+const general = (
+  await api("/analyze", {
+    purposeCategory: "job_screening",
+    purpose: "Job screening for a software developer role",
+    dataFields: ["full_name", "resume", "marksheet", "medical_records"],
+    durationSeconds: 30 * DAY,
+  })
+).body;
+check("general over-collection detector flags medical records in a job application",
+  general.report.sector === "general" && general.report.not_required_fields.join() === "medical_records" &&
+    general.report.overcollection.detected === true);
 
 // ------------------------------------------ 2. user grants a reduced scope
-console.log("\n2. Student drops the flagged field, uploads data, grants consent");
-const marksheetBytes = Buffer.from("%PDF-1.4 fake marksheet: CGPA 8.7");
+console.log("\n2. Patient drops the fields marked not required, uploads data, grants consent");
+const summaryBytes = Buffer.from("%PDF-1.4 sample discharge summary: laparoscopic appendectomy");
 const data = {
   full_name: { type: "text", value: "Asha Verma" },
-  resume: { type: "text", value: "B.Tech CSE, 2 internships" },
-  marksheet: { type: "file", name: "marksheet.pdf", mime: "application/pdf", base64: marksheetBytes.toString("base64") },
+  insurance_policy_details: { type: "text", value: "Policy HX-2201-778" },
+  current_diagnosis: { type: "text", value: "Acute appendicitis" },
+  discharge_summary: { type: "file", name: "discharge_summary.pdf", mime: "application/pdf", base64: summaryBytes.toString("base64") },
 };
 const approved = Object.keys(data);
 
-const strangerUpload = await upload(recruiter, id, data);
+const strangerUpload = await upload(insurer, id, data);
 check("gateway refuses an upload signed by someone else", strangerUpload.status === 403);
-const extraField = await upload(student, id, { ...data, pan_number: { type: "text", value: "ABCDE1234F" } });
+const extraField = await upload(patient, id, { ...data, pan_number: { type: "text", value: "ABCDE1234F" } });
 check("gateway refuses data for a field that was never requested", extraField.status === 400);
 
-const vault = await upload(student, id, data);
+const vault = await upload(patient, id, data);
 check("data encrypted and stored, CID returned", vault.status === 200 && vault.body.cid.startsWith("baf"), JSON.stringify(vault.body));
 
-const early = await access(recruiter, id);
+const early = await access(insurer, id);
 check("no access before consent is granted", early.status === 403 && early.body.consentStatus === "Requested");
 
 await mined(
   "grantConsent",
-  asStudent.grantConsent(id, approved, 30 * DAY, vault.body.cid, analysis.reportHash, analysis.report.risk_score)
+  asPatient.grantConsent(id, approved, 30 * DAY, vault.body.cid, analysis.reportHash, analysis.report.risk_score)
 );
 const onChain = await ledger.getConsent(id);
 check("consent recorded on-chain with approved fields only", [...onChain.approvedFields].join() === approved.join());
 check("no personal data on-chain, only the CID", onChain.dataCid === vault.body.cid && !JSON.stringify(onChain, (_, v) => (typeof v === "bigint" ? v.toString() : v)).includes("Asha"));
 
 // ------------------------------------------------------ 3. gated release
-console.log("\n3. Recruiter fetches the data through the gateway");
-const ok = await access(recruiter, id);
+console.log("\n3. Insurer fetches the data through the gateway");
+const ok = await access(insurer, id);
 check("release succeeds while consent is valid", ok.status === 200, JSON.stringify(ok.body));
 check("only approved fields are released", Object.keys(ok.body.data).sort().join() === [...approved].sort().join());
-check("file content survives encryption round trip", Buffer.from(ok.body.data.marksheet.base64, "base64").equals(marksheetBytes));
+check("file content survives encryption round trip", Buffer.from(ok.body.data.discharge_summary.base64, "base64").equals(summaryBytes));
 check("release is logged on-chain", Number((await ledger.getConsent(id)).accessCount) === 1 && ok.body.accessTxHash.startsWith("0x"));
 
 const wrongOrg = await access(otherOrg, id);
 check("a different organisation is refused", wrongOrg.status === 403);
-const stale = await access(recruiter, id, { time: nowSeconds() - 3600 });
+const stale = await access(insurer, id, { time: nowSeconds() - 3600 });
 check("an old signed request is refused", stale.status === 401);
 const forged = await api("/access", { consentId: id, time: nowSeconds(), signature: "0x" + "11".repeat(65) });
 check("a forged signature is refused", forged.status === 401 || forged.status === 403);
 
 // ----------------------------------------------------------- 4. revocation
-console.log("\n4. Student revokes consent");
-await mined("revokeConsent", asStudent.revokeConsent(id));
-const afterRevoke = await access(recruiter, id);
+console.log("\n4. Patient revokes consent");
+await mined("revokeConsent", asPatient.revokeConsent(id));
+const afterRevoke = await access(insurer, id);
 check("access stops immediately after revocation", afterRevoke.status === 403 && afterRevoke.body.consentStatus === "Revoked");
 const sweep1 = (await api("/sweep", {})).body.actions;
 check("gateway destroys the data key after revocation", sweep1.some((a) => a.consentId === id && a.action === "key destroyed"));
 
 // ------------------------------------------------------ 5. automatic expiry
 console.log("\n5. A second consent expires on its own");
-const id2 = await request(["full_name", "resume"], 3600);
-const data2 = { full_name: { type: "text", value: "Asha Verma" }, resume: { type: "text", value: "B.Tech CSE" } };
-const vault2 = await upload(student, id2, data2);
-await mined("grantConsent", asStudent.grantConsent(id2, Object.keys(data2), 1800, vault2.body.cid, ethers.ZeroHash, 0));
-check("access works inside the period", (await access(recruiter, id2)).status === 200);
+const id2 = await request(["full_name", "current_diagnosis"], 3600);
+const data2 = { full_name: { type: "text", value: "Asha Verma" }, current_diagnosis: { type: "text", value: "Acute appendicitis" } };
+const vault2 = await upload(patient, id2, data2);
+await mined("grantConsent", asPatient.grantConsent(id2, Object.keys(data2), 1800, vault2.body.cid, ethers.ZeroHash, 0));
+check("access works inside the period", (await access(insurer, id2)).status === 200);
 // Local chain only: jump past the 30-minute period. The snapshot lets us put the chain's
 // clock back afterwards, so the node stays usable for a live demo.
 const snapshot = await provider.send("evm_snapshot", []);
 await provider.send("evm_increaseTime", [1801]);
 await provider.send("evm_mine", []);
 check("contract reports the consent invalid with no transaction sent", (await ledger.isConsentValid(id2)) === false);
-const afterExpiry = await access(recruiter, id2);
+const afterExpiry = await access(insurer, id2);
 check("access stops after the period ends", afterExpiry.status === 403 && afterExpiry.body.consentStatus === "Expired");
 const sweep2 = (await api("/sweep", {})).body.actions;
 check("gateway destroys the key and records the expiry on-chain", sweep2.some((a) => a.consentId === id2 && a.action === "expiry recorded on-chain"));
 await provider.send("evm_revert", [snapshot]);
-await mined("revokeConsent", asStudent.revokeConsent(id2)); // tidy up: consent 2 is live again after the rewind
+await mined("revokeConsent", asPatient.revokeConsent(id2)); // tidy up: consent 2 is live again after the rewind
 
 // --------------------------------------------------------------- 6. reject
 console.log("\n6. A third request is rejected");
-const id3 = await request(["full_name", "medical_records"], DAY);
-await mined("rejectConsent", asStudent.rejectConsent(id3));
-check("no access to a rejected request", (await access(recruiter, id3)).status === 403);
+const id3 = await request(["full_name", "hiv_status"], DAY);
+await mined("rejectConsent", asPatient.rejectConsent(id3));
+check("no access to a rejected request", (await access(insurer, id3)).status === 403);
 
 // ---------------------------------------------------------------- 7. audit
 console.log("\n7. Audit trail");

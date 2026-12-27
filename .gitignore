@@ -14,8 +14,19 @@ gateway/data/
 
 # Trained model (rebuilt by train.py) and Python caches
 ai-service/model/*.joblib
+ai-service/general/model/*.joblib
 __pycache__/
 .pytest_cache/
 
 # Secrets
 .env
+
+# LLM training outputs (made on the college computer)
+llm-training/.venv/
+llm-training/hf-cache/
+llm-training/llama.cpp/
+llm-training/outputs/
+llm-training/results-to-upload/
+llm-training/data/
+llm-model/*.gguf
+llm-training/results/*/adapter-best/*.safetensors

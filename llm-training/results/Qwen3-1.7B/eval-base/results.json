@@ -1,0 +1,86 @@
+{
+  "model": "Qwen/Qwen3-1.7B",
+  "adapter": null,
+  "four_bit": false,
+  "limit": 200,
+  "splits": {
+    "test": {
+      "requests": 200,
+      "fields": 1881,
+      "accuracy": 0.0,
+      "macro_f1": 0.0,
+      "excessive_recall": 0.0,
+      "excessive_precision": 0.0,
+      "per_class": {
+        "necessary": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 1342
+        },
+        "optional": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 261
+        },
+        "excessive": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 278
+        }
+      },
+      "valid_json_rate": 0.995,
+      "fields_missing": 1881,
+      "not_required_list_exact_match": 0.215,
+      "period_too_long_accuracy": 0.0,
+      "seconds_per_request": 2.59
+    },
+    "challenge": {
+      "requests": 200,
+      "fields": 1783,
+      "accuracy": 0.0,
+      "macro_f1": 0.0,
+      "excessive_recall": 0.0,
+      "excessive_precision": 0.0,
+      "per_class": {
+        "necessary": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 1213
+        },
+        "optional": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 283
+        },
+        "excessive": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 287
+        }
+      },
+      "valid_json_rate": 0.995,
+      "fields_missing": 1783,
+      "not_required_list_exact_match": 0.22,
+      "period_too_long_accuracy": 0.0,
+      "seconds_per_request": 2.5
+    }
+  },
+  "baseline_tfidf_full_split": {
+    "test": {
+      "accuracy": 0.9875,
+      "macro_f1": 0.9809,
+      "excessive_recall": 0.9748
+    },
+    "challenge": {
+      "accuracy": 0.9112,
+      "macro_f1": 0.884,
+      "excessive_recall": 0.9542
+    }
+  }
+}

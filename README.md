@@ -1,9 +1,16 @@
 # A Blockchain-Based Data Consent Ledger with AI-Assisted Over-Collection Detection
 
-A working prototype in which users control how organisations access their personal data.
+A working prototype in which **hospital patients** control who can access their personal and
+health data, for what purpose and for how long. The original **general over-collection
+detector** (job screening, loans, KYC, delivery, marketing and 15 other everyday purposes) is
+kept alongside it, so the same system also works for organisations outside hospitals.
 
-1. An organisation requests specific data, for a stated purpose, for a stated period.
-2. An AI model warns the user if the request asks for more than the purpose needs.
+1. A requester (treating doctor, insurer, researcher, employer and so on) asks for specific
+   data, for a stated purpose, for a stated period, for a patient of a stated category
+   (adult, minor, senior citizen, pregnant patient, mental-health patient).
+2. An AI model checks every requested field: **necessary**, **optional** or **excessive
+   (not required)**, with a reason, and lists the fields that are not required. The patient
+   still decides and can share a field that is not required.
 3. If the user grants consent, a smart contract records it. The data itself is encrypted
    and stored off-chain on IPFS.
 4. A gateway releases the data only while the on-chain consent is valid.
@@ -101,13 +108,14 @@ deployment by itself; reload the browser page.
 
 The account picker at the top right switches between three demo accounts.
 
-1. Choose **Organisation A**. Register a name, e.g. "TalentBridge Recruiters".
-2. Click **Use demo user**, choose the category **Job screening**, type a purpose, tick
-   Full name, Resume / CV, Marksheet and **Medical records**, set 30 days.
-   **Check for over-collection** previews the warning. **Send request**.
-3. Choose **User**. The request appears with a high risk score. Medical records is
-   flagged "Not needed" and already unticked. Enter values (or attach a file for the
-   marksheet) and **Grant consent**.
+1. Choose **Organisation A**. Register a name, e.g. "CarePlus Health Insurance TPA".
+2. Click **Use demo user**, choose **Cashless insurance claim**, patient category **Adult**,
+   type "Cashless claim for hospitalisation due to appendicitis", tick Full name, Insurance
+   policy details, Current diagnosis, Discharge summary, **HIV status** and **Mental health
+   records**, set 30 days. **Check for over-collection** previews the warning. **Send request**.
+3. Choose **User**. The request appears with a high risk score. HIV status and mental health
+   records are marked "Not required" and already unticked (you could still tick them).
+   Enter values (or attach a PDF for the discharge summary) and **Grant consent**.
 4. Back as **Organisation A**, click **Fetch data**. Only the approved items are released.
 5. As **User**, click **Revoke consent**. As **Organisation A**, **Fetch data** is now denied.
 6. Open **Audit**. The trail is re-verified in the browser. Click a consent number to see
@@ -122,10 +130,11 @@ grant it, and wait: the countdown ends and **Fetch data** is denied with no acti
 |---|---|---|
 | Smart contract | `cd blockchain` then `npm test` | 18 passing |
 | Gas per function | `cd blockchain` then `npm run gas` | table below |
-| AI detector and API | `cd ai-service` then `python -m pytest -q` | 12 passed |
-| Whole system | `cd gateway` then `npm run e2e` (all services running) | 28 checks passed |
+| AI detectors (hospital, general, LLM path), datasets and API | `cd ai-service` then `python -m pytest -q` | 34 passed |
+| Whole system | `cd gateway` then `npm run e2e` (all services running) | 30 checks passed |
 
-The end-to-end script plays the recruiter and student story through the real services
+The end-to-end script plays a hospital story (an insurer asks a patient for records for a
+cashless claim, and also asks for HIV status and mental health records) through the real services
 and checks: AI warning, upload refused for the wrong signer, grant with fewer fields,
 release of approved fields only, refusal for another organisation, refusal of stale and
 forged signatures, refusal after revocation, refusal after expiry, key destruction, and
@@ -142,7 +151,7 @@ Gas used (Solidity 0.8.26, optimizer on, 200 runs):
 |---|---|
 | Deploy contract | 2,417,873 |
 | `requestConsent` (3 to 4 fields) | about 400,000 to 440,000 |
-| `grantConsent` | about 266,000 to 271,000 |
+| `grantConsent` | about 266,000 to 284,000 |
 | `revokeConsent` | 50,815 |
 | `rejectConsent` | 65,952 |
 | `logAccess` (each data release) | 53,035 |
@@ -157,26 +166,42 @@ Gateway latency against the local chain: the on-chain consent check took about 1
 a full release about 85 ms including the transaction that logs the release. On a public
 testnet the logging transaction will take one block time (around 12 seconds on Sepolia).
 
-Model, on 3,360 held-out (purpose, data type) pairs whose purpose wording was never seen
-in training:
+AI baseline (TF-IDF + logistic regression), three classes per field (necessary / optional /
+excessive), from `python train.py` in `ai-service`:
 
-| | Precision | Recall | F1 | Macro-F1 | Balanced accuracy |
-|---|---|---|---|---|---|
-| Over-collection model | 0.941 | 0.932 | 0.937 | 0.829 | 0.835 |
-| Baseline: flag all high-sensitivity data | 0.905 | 0.592 | 0.716 | 0.560 | 0.656 |
-| Baseline: flag everything | 0.819 | 1.000 | 0.900 | 0.450 | 0.500 |
+| Model | Macro-F1 | Recall on *excessive* | Accuracy |
+|---|---|---|---|
+| **Test split** (unseen wordings; 47% unseen purpose/patient/condition combinations) | | | |
+| TF-IDF + logistic regression | 0.981 | 0.975 | 0.988 |
+| Rules, without reading the purpose text | 0.960 | 1.000 | 0.968 |
+| Flag all high-sensitivity data | 0.448 | 0.716 | 0.693 |
+| **Challenge split** (unseen conditions such as bipolar disorder; unseen field names such as `psychiatric_notes`) | | | |
+| TF-IDF + logistic regression | 0.884 | 0.954 | 0.911 |
+| Rules (keyword condition matching) | 0.792 | 0.802 | 0.822 |
+| Flag all high-sensitivity data | 0.444 | 0.704 | 0.684 |
 
 Read these honestly in your report:
 
-- The dataset is synthetic. Labels come from `knowledge_base.py`, so the test measures
-  how well the model generalises to new wordings of known purposes, not real-world accuracy.
-- About 82% of pairs are "excessive", so plain precision, recall and F1 look flattering
-  (flagging everything scores F1 0.90). Macro-F1 and balanced accuracy are the fair numbers.
-- The purpose classifier reaches only 0.567 accuracy on the deliberately reworded test
-  phrases (20 classes). That is why the organisation picks a category from a list, and the
-  classifier is used only when no category is given or to flag a clear mismatch.
-- Hyperparameters were fixed in advance. There is no separate validation split; adding
-  one is a sensible improvement.
+- The dataset is **synthetic and rule-labelled** (`ai-service/data/hospital/`). On the test
+  split the baseline nearly matches the rules that produced the labels, so that split only
+  shows the model learned the rules.
+- The **challenge split is the real test**: it uses medical conditions and field names that
+  never appear in training. The baseline drops to 0.88 macro-F1 there. This is where
+  the fine-tuned small LLM (next stage) must show an improvement, using its general medical
+  knowledge.
+- Final results should be reported on the clinician-reviewed gold set
+  (`data/hospital/gold_review.csv`).
+- Hyperparameters were fixed in advance; the validation split is for LLM early stopping.
+
+General over-collection detector (other organisations, binary excessive / appropriate),
+from `python -m general.train` in `ai-service`, on 3,360 pairs with purpose wordings never
+seen in training:
+
+| Model | Precision | Recall | F1 | Macro-F1 | Balanced accuracy |
+|---|---|---|---|---|---|
+| Rules + TF-IDF logistic regression | 0.941 | 0.932 | 0.937 | 0.829 | 0.835 |
+| Flag all high-sensitivity data | 0.905 | 0.592 | 0.716 | 0.560 | 0.656 |
+| Flag every field | 0.819 | 1.000 | 0.900 | 0.450 | 0.500 |
 
 ## How each piece works
 
@@ -196,20 +221,61 @@ Read these honestly in your report:
 
 ### AI service (`ai-service/`)
 
-A hybrid of rules and a trained model. It only advises; the user decides.
+Two over-collection detectors behind one API. They only advise; the user decides.
+`detector.py` routes each request:
 
-- `knowledge_base.py`: 56 data types with a group and sensitivity, and 20 purposes with
-  the data each normally needs, sometimes needs, and a typical maximum period.
-- `generate_dataset.py`: builds `data/consent_requests.csv`, 12,320 labelled
-  (purpose, data type) pairs.
-- `features.py` and `train.py`: TF-IDF over purpose words, data descriptors and
-  purpose × data cross tokens, then logistic regression. The cross tokens let a linear
-  model learn that "loan" with bank statement is fine while "newsletter" with bank
-  statement is not, and every prediction can be explained by its heaviest features.
-- `detector.py`: combines the rule verdict with the model probability into a verdict per
-  field, a 0 to 100 risk score weighted by sensitivity, a duration check, and a mismatch
-  warning when the description contradicts the declared category. Unknown field names
-  are scored by the model alone.
+- **hospital**: the purpose category is a hospital purpose or carries a patient category
+  (`cashless_claim|adult`), or a requester role or patient category is given, or a
+  free-text purpose mentions a clinical word or a known condition;
+- **general**: a general purpose category (`job_screening`, `loan_application`, ...) or any
+  other free-text purpose. The caller can also force one with `sector`.
+
+Both return the same keys: a decision per field (necessary / optional / excessive), the lists
+`minimum_necessary_fields`, `optional_fields` and `not_required_fields`, a 0–100 risk score,
+the access-period check, and an `overcollection` block (`detected`, how many and what share of
+the requested items are not required, which of them are highly sensitive, and whether the
+period is too long). The organisation form has an "Organisation type" menu to choose between
+them; the Audit page shows the metrics of both models.
+
+**Fine-tuned LLM (hospital requests).** `ai-service/llm_engine.py` asks the fine-tuned
+Qwen3-1.7B (LoRA, trained with `llm-training/` on Kaggle) through Ollama for every field's
+decision. The prompt is exactly the training format. If Ollama is not running, the model is
+missing, or the answer is not valid JSON, the TF-IDF model decides instead; the same happens
+for any field the LLM skips. The sensitive-health-data safety guard applies to both. Each
+field says which engine decided it (`engine`), and so does the report
+(`detector.engine`, `detector.llm`). Setup: `llm-model/README.md`. Switch it off with `USE_LLM=0`.
+
+General detector (`ai-service/general/`, the project's original module): 20 purposes,
+56 data fields, rules plus a TF-IDF logistic-regression model that scores every field as
+excessive or appropriate, a purpose classifier for free text, and a mismatch warning when the
+description contradicts the declared category. Its dataset is `general/data/consent_requests.csv`.
+
+Hospital detector:
+
+- `knowledge_base.py`: the hospital domain. 14 requester roles, 19 purposes (each with the
+  data it normally needs, the data that is sometimes justified, and a typical maximum
+  period), 5 patient categories, 24 medical conditions, and 46 data fields with sensitivity.
+  `label_field()` turns a context into a decision and a reason, for example:
+  - an insurer's cashless claim for appendicitis: HIV status is **excessive**;
+    for HIV treatment it is **necessary**
+  - a pharmacy dispensing to a **minor**: guardian details and weight are **necessary**
+  - an **employer** asking for pregnancy status: **excessive** (discrimination risk)
+  - marketing to a **minor**: everything is excessive (DPDP Act s.9)
+  - a research study: names and phone numbers are **excessive** (use de-identified data)
+- `generate_dataset.py`: writes the dataset to `data/hospital/` (see its README):
+  6,000 train, 500 validation, 800 test and 500 challenge requests, in chat format for LLM
+  fine-tuning (`sft_*.jsonl`), as structured JSON (`requests_*.jsonl`) and as one row per field
+  for the baseline (`field_pairs_*.csv`), plus `gold_review.csv` for a clinician.
+- `features.py` and `train.py`: the baseline. TF-IDF over purpose words, requester role,
+  patient category and field descriptors, with cross tokens (role × field, patient × field,
+  role × patient × field, word × field), then 3-class logistic regression.
+- `detector.py`: a decision and reason per field, the lists `minimum_necessary_fields`,
+  `optional_fields` and `not_required_fields`, a 0–100 risk score weighted by sensitivity, a
+  check of the access period, and a safety guard that never lets sensitive health data
+  (mental health, HIV, genetic, reproductive, substance use) count as necessary unless
+  the context explains it.
+- Until the contract stores it separately, the patient category travels inside the purpose
+  category string as `<purpose>|<patient category>`, e.g. `cashless_claim|minor`.
 
 ### Gateway (`gateway/`)
 

@@ -1,0 +1,19 @@
+# Ollama model for the consent ledger: one decision per requested field.
+# Base: Qwen/Qwen3-1.7B, LoRA: adapter-best. Create with:  ollama create consent-checker -f Modelfile
+FROM ./consent-checker.gguf
+TEMPLATE """<|im_start|>system
+{{ .System }}<|im_end|>
+<|im_start|>user
+{{ .Prompt }}<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+"""
+SYSTEM """You are a privacy assistant for hospital patients in India. An organisation is asking the patient to share personal data. For EACH requested field decide whether it is 'necessary', 'optional' or 'excessive' for the stated purpose, given who is asking and who the patient is, and give a one-line reason. Then list the fields that are not required, the minimum necessary set and the optional set, and say whether the access period is too long. The patient makes the final decision. Reply with JSON only."""
+PARAMETER temperature 0
+PARAMETER num_ctx 3072
+PARAMETER num_predict 1024
+PARAMETER stop "<|endoftext|>"
+PARAMETER stop "<|im_end|>"

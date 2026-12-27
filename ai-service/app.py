@@ -15,24 +15,31 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from detector import DETECTOR_VERSION, Detector, catalog
+from general.train import METRICS_PATH as GENERAL_METRICS_PATH
 from train import METRICS_PATH
 
-app = FastAPI(title="Over-collection detector", version=DETECTOR_VERSION)
+app = FastAPI(title="Over-collection detector (hospital + general)", version=DETECTOR_VERSION)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-detector = Detector()  # trains the model on first start if model/ is empty
+detector = Detector()  # trains either model on first start if its model/ folder is empty
 
 
 class AnalyzeRequest(BaseModel):
     purpose: str = Field(..., min_length=1, max_length=500, description="Plain-language purpose")
     data_fields: List[str] = Field(..., min_length=1, max_length=32)
-    purpose_category: Optional[str] = Field(None, description="Category key from /catalog, if declared")
+    purpose_category: Optional[str] = Field(None, description="Purpose key from /catalog, optionally '<purpose>|<patient_category>'")
+    requester_role: Optional[str] = Field(None, description="Requester role key from /catalog")
+    patient_category: Optional[str] = Field(None, description="Patient category key from /catalog")
     duration_seconds: Optional[int] = Field(None, gt=0)
+    sector: Optional[str] = Field(None, description="'hospital' or 'general'; worked out from the category if omitted")
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "detector_version": DETECTOR_VERSION}
+    llm = detector.hospital.llm
+    ok, note = llm.status() if llm else (False, "not configured")
+    return {"status": "ok", "detector_version": DETECTOR_VERSION,
+            "llm": {"available": ok, "model": llm.model if llm else None, "note": note}}
 
 
 @app.get("/catalog")
@@ -46,10 +53,16 @@ def analyze(request: AnalyzeRequest):
         purpose=request.purpose,
         data_fields=request.data_fields,
         purpose_category=request.purpose_category,
+        requester_role=request.requester_role,
+        patient_category=request.patient_category,
         duration_seconds=request.duration_seconds,
+        sector=request.sector,
     )
 
 
 @app.get("/metrics")
 def metrics():
-    return json.loads(METRICS_PATH.read_text())
+    return {
+        "hospital": json.loads(METRICS_PATH.read_text()),
+        "general": json.loads(GENERAL_METRICS_PATH.read_text()),
+    }

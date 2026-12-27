@@ -1,0 +1,9 @@
+# Install PyTorch with CUDA FIRST (see README step 2), then:  pip install -r requirements.txt
+transformers>=4.51
+peft>=0.13
+accelerate>=0.34
+safetensors>=0.4
+sentencepiece
+protobuf
+numpy
+bitsandbytes>=0.45  # 4-bit loading on small GPUs (RTX 3050)

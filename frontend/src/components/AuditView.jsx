@@ -147,46 +147,81 @@ function ModelCard() {
   }, []);
   if (!m) return null;
   if (m.unavailable) return <p className="muted">Model metrics are unavailable because the AI service is not reachable.</p>;
-  const t = m.overcollection_model.test;
-  const b = m.baselines_on_same_test_set.flag_every_high_sensitivity_field;
-  const pct = (x) => `${(x * 100).toFixed(1)}%`;
+  const pct = (x) => (typeof x === "number" ? `${(x * 100).toFixed(1)}%` : "–");
+  const h = m.hospital;
+  const g = m.general;
   return (
     <>
-      <table className="table">
-        <thead>
-          <tr>
-            <th>On {m.dataset.test_rows.toLocaleString()} held-out pairs</th>
-            <th>Precision</th>
-            <th>Recall</th>
-            <th>F1</th>
-            <th>Macro-F1</th>
-            <th>Balanced accuracy</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Over-collection model</td>
-            <td>{pct(t.precision)}</td>
-            <td>{pct(t.recall)}</td>
-            <td>{pct(t.f1)}</td>
-            <td>{pct(t.macro_f1)}</td>
-            <td>{pct(t.balanced_accuracy)}</td>
-          </tr>
-          <tr>
-            <td>Baseline: flag all high-sensitivity data</td>
-            <td>{pct(b.precision)}</td>
-            <td>{pct(b.recall)}</td>
-            <td>{pct(b.f1)}</td>
-            <td>{pct(b.macro_f1)}</td>
-            <td>{pct(b.balanced_accuracy)}</td>
-          </tr>
-        </tbody>
-      </table>
-      <p className="muted small">
-        {m.overcollection_model.algorithm}. Trained on {m.dataset.train_rows.toLocaleString()} synthetic pairs across{" "}
-        {m.dataset.purpose_categories} purposes and {m.dataset.data_fields} data types; tested on purpose wordings it
-        never saw. Purpose classifier accuracy on those wordings: {pct(m.purpose_classifier.test_accuracy)}.
-      </p>
+      {h && (
+        <>
+          <h3>Hospital detector</h3>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Test set</th>
+                <th>Accuracy</th>
+                <th>Macro-F1</th>
+                <th>Recall on not-required items</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                ["Unseen purpose wordings", h.tfidf_logreg.test],
+                ["Unseen context combinations", h.tfidf_logreg.test_held_out_combinations],
+                ["Challenge: unseen conditions and field names", h.tfidf_logreg.challenge],
+              ].map(([name, r]) => (
+                <tr key={name}>
+                  <td>{name}</td>
+                  <td>{pct(r?.accuracy)}</td>
+                  <td>{pct(r?.macro_f1)}</td>
+                  <td>{pct(r?.excessive_recall)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted small">
+            Three-way decision (necessary / optional / not required) for each requested item, trained on{" "}
+            {h.dataset.train_requests.toLocaleString()} synthetic hospital requests.
+          </p>
+        </>
+      )}
+      {g && (
+        <>
+          <h3>General over-collection detector (other organisations)</h3>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>On {g.dataset.test_rows.toLocaleString()} held-out pairs</th>
+                <th>Precision</th>
+                <th>Recall</th>
+                <th>F1</th>
+                <th>Macro-F1</th>
+                <th>Balanced accuracy</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                ["Over-collection model", g.overcollection_model.test],
+                ["Baseline: flag all high-sensitivity data", g.baselines_on_same_test_set.flag_every_high_sensitivity_field],
+              ].map(([name, r]) => (
+                <tr key={name}>
+                  <td>{name}</td>
+                  <td>{pct(r.precision)}</td>
+                  <td>{pct(r.recall)}</td>
+                  <td>{pct(r.f1)}</td>
+                  <td>{pct(r.macro_f1)}</td>
+                  <td>{pct(r.balanced_accuracy)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted small">
+            {g.overcollection_model.algorithm}. Trained on {g.dataset.train_rows.toLocaleString()} synthetic pairs across{" "}
+            {g.dataset.purpose_categories} purposes and {g.dataset.data_fields} data types; tested on purpose wordings it
+            never saw. Purpose classifier accuracy: {pct(g.purpose_classifier.test_accuracy)}.
+          </p>
+        </>
+      )}
     </>
   );
 }
@@ -296,7 +331,7 @@ export default function AuditView({ cfg, contract, fieldLabels }) {
       )}
 
       <section>
-        <h2>Over-collection model</h2>
+        <h2>Over-collection models</h2>
         <ModelCard />
       </section>
     </>

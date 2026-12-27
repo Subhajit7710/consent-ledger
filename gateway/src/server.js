@@ -142,13 +142,16 @@ app.get("/metrics", route(async (_req, res) => res.json(await ai("/metrics"))));
 app.post(
   "/analyze",
   route(async (req, res) => {
-    const { purpose, purposeCategory, dataFields, durationSeconds } = req.body || {};
+    const { purpose, purposeCategory, requesterRole, patientCategory, sector, dataFields, durationSeconds } = req.body || {};
     const report = await ai("/analyze", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         purpose,
         purpose_category: purposeCategory || null,
+        requester_role: requesterRole || null,
+        patient_category: patientCategory || null,
+        sector: sector || null,
         data_fields: dataFields,
         duration_seconds: durationSeconds || null,
       }),
