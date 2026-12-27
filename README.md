@@ -17,8 +17,29 @@ kept alongside it, so the same system also works for organisations outside hospi
 5. The user can revoke at any time, access ends by itself when the period expires, and
    every change stays in a tamper-evident audit trail.
 
-Status: prototype for a final-year project. It is not a registered Consent Manager and
-has not had a security audit.
+Status: prototype for a final-year MCA project (VIT Vellore). It is not a registered
+Consent Manager and has not had a security audit.
+
+## Documents
+
+| File | What it is |
+|---|---|
+| [`Consent_Ledger_Run_Guide.pdf`](Consent_Ledger_Run_Guide.pdf) | Every command to install and run the project on a Windows laptop, with expected output and fixes for common errors |
+| [`Consent_Ledger_Explained_Simply.pdf`](Consent_Ledger_Explained_Simply.pdf) | The project explained in simple words: what it does, where the blockchain works, how the AI was trained, and what the results mean |
+| [`llm-model/README.md`](llm-model/README.md) | Installing the fine-tuned model in Ollama |
+| [`llm-training/README.md`](llm-training/README.md) | How the model was fine-tuned (Kaggle notebook) |
+
+## Results at a glance
+
+| | Fine-tuned Qwen3-1.7B (LoRA) | TF-IDF baseline |
+|---|---|---|
+| Macro-F1, test split (800 requests, 7,283 fields) | **0.995** | 0.981 |
+| Macro-F1, challenge split (500 requests, unseen conditions and field names) | **0.924** | 0.884 |
+| Not-required fields caught, challenge split | **97.3%** | 95.4% |
+| Runs on | 8 GB laptop CPU through Ollama, about 47 s per request | any CPU, instant |
+
+Blockchain side: an on-chain consent check takes about 15 ms; all 18 contract tests, 34 AI
+tests and 30 end-to-end checks pass. Details are in [Measurements](#measurements).
 
 ## How the parts fit
 
@@ -32,11 +53,12 @@ has not had a security audit.
                  ▼                               ▼
    ┌───────────────────────────┐      ┌───────────────────────────┐      ┌────────────────────┐
    │ ConsentLedger.sol         │◄─────│ Gateway (Node + Express)  │─────►│ AI service         │
-   │ consent terms, expiry,    │ reads│ AES-256-GCM encryption,   │      │ (FastAPI, sklearn) │
-   │ revocation, audit chain   │ logs │ consent check, key shred  │      │ rules + TF-IDF/LR  │
-   └───────────────────────────┘      └─────────────┬─────────────┘      └────────────────────┘
-        Hardhat local chain                         ▼
-        (or Sepolia)                     IPFS (encrypted payloads only)
+   │ consent terms, expiry,    │ reads│ AES-256-GCM encryption,   │      │ (FastAPI)          │
+   │ revocation, audit chain   │ logs │ consent check, key shred  │      │ LLM, TF-IDF backup │
+   └───────────────────────────┘      └─────────────┬─────────────┘      └─────────┬──────────┘
+        Hardhat local chain                         ▼                              ▼
+        (or Sepolia)                     IPFS (encrypted payloads only)   Ollama: fine-tuned
+                                                                          Qwen3-1.7B (LoRA)
 ```
 
 | Folder | What it is |
@@ -45,6 +67,8 @@ has not had a security audit.
 | `ai-service/` | Over-collection detector: knowledge base, dataset generator, training, FastAPI app |
 | `gateway/` | Access gateway: encryption, IPFS storage, consent-gated release, end-to-end test |
 | `frontend/` | React app: user dashboard, organisation portal, audit view |
+| `llm-model/` | Ollama Modelfile and test script for the fine-tuned model (the `.gguf` file itself is not in git) |
+| `llm-training/` | LoRA fine-tuning package (Kaggle notebook, training, evaluation, export) and the results |
 | `docs/` | DPDP mapping, and notes for the report and viva |
 
 ## What you need
@@ -55,10 +79,24 @@ has not had a security audit.
   downloads the Solidity compiler once).
 - MetaMask is optional. The app has a demo mode that signs with the local chain's test
   accounts, so you can run everything without a wallet extension.
+- Optional, for the fine-tuned LLM: [Ollama](https://ollama.com/download) and the model file
+  `consent-checker.gguf` (about 1.8 GB). The file is too large for GitHub; it comes from the
+  Kaggle training output (`Qwen3-1.7B/ollama/` in `results.zip`) and goes in `llm-model/`.
+  Without it, everything still works with the TF-IDF model.
 
 ## Run it (Windows PowerShell, four terminals)
 
-Open each terminal in the `consent-ledger` folder.
+Open each terminal in the `consent-ledger` folder. The full step-by-step version, with the
+expected output of every command, is in [`Consent_Ledger_Run_Guide.pdf`](Consent_Ledger_Run_Guide.pdf).
+
+**Once, for the fine-tuned LLM (optional):** with Ollama running and
+`consent-checker.gguf` in `llm-model/`:
+
+```powershell
+cd llm-model
+ollama create consent-checker -f Modelfile
+python test_model.py
+```
 
 **Terminal 1: local blockchain**
 
@@ -81,7 +119,10 @@ pip install -r requirements.txt
 python -m uvicorn app:app --port 8000
 ```
 
-The first start trains the model (a few seconds) and writes `model/metrics.json`.
+The first start trains the TF-IDF model (a few seconds) and writes `model/metrics.json`.
+Open http://127.0.0.1:8000/health: `"llm": {"available": true}` means the fine-tuned model
+will be used; otherwise the TF-IDF model answers. Set `$env:USE_LLM = "0"` before starting
+to always use TF-IDF (faster for a demo).
 
 **Terminal 3: gateway**
 
@@ -132,6 +173,7 @@ grant it, and wait: the countdown ends and **Fetch data** is denied with no acti
 | Gas per function | `cd blockchain` then `npm run gas` | table below |
 | AI detectors (hospital, general, LLM path), datasets and API | `cd ai-service` then `python -m pytest -q` | 34 passed |
 | Whole system | `cd gateway` then `npm run e2e` (all services running) | 30 checks passed |
+| Fine-tuned LLM through Ollama | `cd llm-model` then `python test_model.py` | both cases judged correctly |
 
 The end-to-end script plays a hospital story (an insurer asks a patient for records for a
 cashless claim, and also asks for HIV status and mental health records) through the real services
@@ -163,11 +205,32 @@ field names are stored as strings on-chain. Storing hashes instead would cut the
 is a reasonable optimisation to discuss.
 
 Gateway latency against the local chain: the on-chain consent check took about 15 ms, and
-a full release about 85 ms including the transaction that logs the release. On a public
+a full release about 80–85 ms including the transaction that logs the release. On a public
 testnet the logging transaction will take one block time (around 12 seconds on Sepolia).
 
-AI baseline (TF-IDF + logistic regression), three classes per field (necessary / optional /
-excessive), from `python train.py` in `ai-service`:
+Fine-tuned LLM (Qwen3-1.7B + LoRA), three classes per field (necessary / optional /
+excessive), from `llm-training/results/Qwen3-1.7B/eval/`:
+
+| Split | Accuracy | Macro-F1 | Recall on *excessive* | Precision on *excessive* |
+|---|---|---|---|---|
+| Test (800 requests, 7,283 fields) | 0.997 | 0.995 | 0.991 | – |
+| Challenge (500 requests, 4,526 fields) | 0.945 | 0.924 | 0.973 | 0.890 |
+| Base Qwen3-1.7B, no fine-tuning (lenient scoring, first 200 requests per split) | 0.440 / 0.386 | 0.377 / 0.329 | 0.302 / 0.202 | – |
+
+- Training: LoRA rank 16, alpha 32, dropout 0.05 on all linear layers (17.4 M trainable
+  parameters, 1.0% of the model); 2 epochs (750 steps), learning rate 2e-4, effective batch
+  16, max length 1,536; one NVIDIA T4 on Kaggle, 2.46 hours. The best checkpoint (step 600,
+  validation loss 0.0003) was merged and exported to GGUF q8_0 (1.83 GB).
+- Test split: valid JSON for all 800 requests, 24 wrong fields out of 7,283.
+- Challenge split: 251 wrong fields out of 4,526. Calling an excessive field necessary, the
+  most harmful mistake, happened 7 times out of 742. 219 of the 251 errors (87%) were on
+  renamed fields; `patient_uhid` alone caused 91, so more synonyms in training is the obvious fix.
+- Speed: about 6 s per request on the T4 GPU and about 47 s on an 8 GB laptop CPU. The answer
+  is cached, so the patient's view is instant after the organisation's preview.
+- Without fine-tuning the base model did not follow the required JSON format (strict score 0).
+
+AI baseline (TF-IDF + logistic regression), the same three classes, from `python train.py`
+in `ai-service`:
 
 | Model | Macro-F1 | Recall on *excessive* | Accuracy |
 |---|---|---|---|
@@ -186,9 +249,8 @@ Read these honestly in your report:
   split the baseline nearly matches the rules that produced the labels, so that split only
   shows the model learned the rules.
 - The **challenge split is the real test**: it uses medical conditions and field names that
-  never appear in training. The baseline drops to 0.88 macro-F1 there. This is where
-  the fine-tuned small LLM (next stage) must show an improvement, using its general medical
-  knowledge.
+  never appear in training. The baseline drops to 0.884 macro-F1 there, while the fine-tuned
+  LLM keeps 0.924, using its general language and medical knowledge.
 - Final results should be reported on the clinician-reviewed gold set
   (`data/hospital/gold_review.csv`).
 - Hyperparameters were fixed in advance; the validation split is for LLM early stopping.
